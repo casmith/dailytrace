@@ -7,18 +7,42 @@ interface SeriesRow {
   value: number | string;
 }
 
-/** Maps `/metrics/{key}/series` rows to entries, newest first. */
+/**
+ * Maps `/metrics/{key}/series` rows to entries, newest first.
+ *
+ * Values are clamped at zero: decrements (a reopened task) can take a day's
+ * count below zero, which means nothing on a chart.
+ */
 export function mapSeries(rows: SeriesRow[]): Entry[] {
   return rows
     .map((row) => ({
       date: row.time.slice(0, 10) as DateKey,
-      drinks: Number(row.value),
+      value: Math.max(0, Number(row.value)),
     }))
+    .filter((entry) => Number.isFinite(entry.value))
     .sort((a, b) => b.date.localeCompare(a.date));
 }
 
-export async function fetchSeries(signal?: AbortSignal): Promise<Entry[]> {
-  const res = await fetch(`${BACKEND_URL}/metrics/${METRIC_KEY}/series`, { signal });
+export interface SeriesOptions {
+  /** First day to include, `YYYY-MM-DD`. Omit for all history. */
+  from?: DateKey;
+  /** Day to stop before, `YYYY-MM-DD`. Omit for up to now. */
+  to?: DateKey;
+  signal?: AbortSignal;
+}
+
+export async function fetchSeries(
+  metricKey: string = METRIC_KEY,
+  { from, to, signal }: SeriesOptions = {},
+): Promise<Entry[]> {
+  const params = new URLSearchParams();
+  if (from) params.set("from", from);
+  if (to) params.set("to", to);
+  const query = params.toString() ? `?${params}` : "";
+  const res = await fetch(
+    `${BACKEND_URL}/metrics/${encodeURIComponent(metricKey)}/series${query}`,
+    { signal },
+  );
   if (!res.ok) throw new Error(`Series request failed (${res.status})`);
   return mapSeries(await res.json());
 }

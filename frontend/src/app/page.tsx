@@ -8,6 +8,7 @@ import Skeleton from "@mui/material/Skeleton";
 import Snackbar from "@mui/material/Snackbar";
 import { ActivityMap } from "@/components/ActivityMap";
 import { CheckIn } from "@/components/CheckIn";
+import { MetricCards } from "@/components/MetricCards";
 import { Section } from "@/components/Section";
 import { StatStrip } from "@/components/StatStrip";
 import { StreakHero } from "@/components/StreakHero";
@@ -206,6 +207,8 @@ export default function Home() {
             </Alert>
           </Box>
         )}
+
+        {todayKey && <MetricCards todayKey={todayKey} />}
 
         <Snackbar
           open={toast !== null}

@@ -1,10 +1,12 @@
-/** The metric this UI tracks. The API itself is metric-agnostic. */
-export const METRIC_KEY = "alcoholic_drinks";
+import { HERO_METRIC } from "./metrics";
 
-export const UNIT = "drink";
+/** The metric the hero and check-in track. The API itself is metric-agnostic. */
+export const METRIC_KEY = HERO_METRIC.key;
+
+export const UNIT = HERO_METRIC.unit;
 
 /** Daily cap the activity map and streak are measured against. */
-export const DAILY_CAP = 4;
+export const DAILY_CAP = HERO_METRIC.goal?.target ?? 4;
 
 /** How much history the activity map shows. */
 export const HISTORY_DAYS = 364;
