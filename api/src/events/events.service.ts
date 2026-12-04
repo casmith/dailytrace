@@ -268,13 +268,18 @@ export class EventsService {
     const from = new Date(Math.min(...times)).toISOString();
     const to = new Date(Math.max(...times)).toISOString();
     try {
-      // daily first: the monthly/quarterly/yearly rollups are built on ca_daily
+      // daily first: the monthly/quarterly/yearly rollups are built on ca_daily.
+      // The window is padded by one bucket on each side. An exactly aligned
+      // single-bucket window is refused for the time-zoned 3-month buckets
+      // on TimescaleDB 2.32 ("refresh window must cover at least one bucket
+      // ... or use at least two buckets"), and refreshing one extra bucket
+      // per side is cheap and harmless.
       for (const [view, width] of ROLLUPS) {
         await this.pool.query(
           `CALL refresh_continuous_aggregate(
              $1::regclass,
-             time_bucket($2::interval, $3::timestamptz, 'America/Chicago'),
-             time_bucket($2::interval, $4::timestamptz, 'America/Chicago') + $2::interval)`,
+             time_bucket($2::interval, $3::timestamptz, 'America/Chicago') - $2::interval,
+             time_bucket($2::interval, $4::timestamptz, 'America/Chicago') + 2 * $2::interval)`,
           [view, width, from, to],
         );
       }
