@@ -6,6 +6,17 @@ paths:
   /events:
     post:
       summary: Insert a new event
+      description: |
+        `MetricIncremented` values are signed deltas: a negative value is a
+        decrement (e.g. a reopened task). Daily rollups SUM increments as-is,
+        so a day can go negative if a decrement arrives without its increment;
+        clients clamp for display if they need to.
+
+        Duplicates: if the `idempotency-key` was already used, the original
+        event is returned with `idempotent: true`. If `eventId` already exists
+        with the same metricKey, type, occurredAt and payload, the request is
+        treated as a replay (`idempotent: true`); with different content it is
+        rejected with 409.
       requestBody:
         required: true
         content:
@@ -32,6 +43,95 @@ paths:
                     type: string
                   idempotent:
                     type: boolean
+        '400':
+          description: Validation error
+        '409':
+          description: eventId already exists with different content
+  /events/batch:
+    post:
+      summary: Insert up to 1000 events atomically (backfills)
+      description: |
+        All or nothing: every item is validated like `POST /events`, then all
+        items are written in one transaction. Any invalid item fails the
+        request with 400, and any conflicting item (eventId already stored
+        with different content) fails it with 409; nothing is written.
+
+        Items already present (same `idempotencyKey`, or same `eventId` with
+        identical content, including earlier items in the same batch) are
+        skipped and reported with `idempotent: true`, so re-running a backfill
+        is safe. The `idempotency-key` header is ignored here; use the
+        per-item `idempotencyKey` instead.
+
+        After commit, the daily/monthly/quarterly/yearly rollups are refreshed
+        for the time range of the newly inserted items, so backfilled history
+        older than the refresh policies' windows becomes visible.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [events]
+              properties:
+                events:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  items:
+                    allOf:
+                      - $ref: '#/components/schemas/EventInput'
+                      - type: object
+                        properties:
+                          idempotencyKey:
+                            type: string
+                            format: uuid
+      responses:
+        '201':
+          description: Batch committed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  inserted:
+                    type: integer
+                  duplicates:
+                    type: integer
+                  rollupsRefreshed:
+                    type: boolean
+                    description: false if nothing was inserted or the best-effort refresh failed
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        index:
+                          type: integer
+                        eventId:
+                          type: string
+                          format: uuid
+                        idempotent:
+                          type: boolean
+                          description: true if the item was already present and was skipped
+        '400':
+          description: Validation error (the message names the offending item, e.g. events[3])
+        '409':
+          description: An item conflicts with a stored event; nothing was written
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  statusCode:
+                    type: integer
+                  error:
+                    type: string
+                  message:
+                    type: string
+                  index:
+                    type: integer
   /commands/record-daily-total:
     post:
       summary: Record a daily total
@@ -64,6 +164,7 @@ paths:
   /commands/add-daily-increment:
     post:
       summary: Add a daily increment
+      description: A negative amount records a decrement; 0 is rejected.
       requestBody:
         required: true
         content:
@@ -152,6 +253,9 @@ components:
           properties:
             value:
               type: number
+              description: >-
+                MetricRecorded: >= 0. MetricIncremented: nonzero, negative
+                for a decrement.
             unit:
               type: string
     RecordDailyInput:
@@ -176,5 +280,6 @@ components:
           pattern: '^\\d{4}-\\d{2}-\\d{2}$'
         amount:
           type: number
+          description: Nonzero; negative for a decrement.
         unit:
           type: string
