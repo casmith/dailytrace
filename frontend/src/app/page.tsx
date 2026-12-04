@@ -13,7 +13,7 @@ import { Section } from "@/components/Section";
 import { StatStrip } from "@/components/StatStrip";
 import { StreakHero } from "@/components/StreakHero";
 import { TopBar } from "@/components/TopBar";
-import { fetchSeries, recordDailyTotal } from "@/lib/api";
+import { SessionExpiredError, fetchSeries, recordDailyTotal } from "@/lib/api";
 import { DAILY_CAP, HISTORY_DAYS } from "@/lib/config";
 import { DateKey, formatDay, fromKey, shiftKey, startOfToday, toKey } from "@/lib/date";
 import {
@@ -49,9 +49,11 @@ export default function Home() {
       const map = toEntryMap(await fetchSeries());
       setEntries(map);
       if (selectDefault) setSelected(nextCheckinDate(map, today));
-    } catch {
+      setLoading(false);
+    } catch (e: unknown) {
+      // A lapsed session reloads the page into login; stay on the skeleton.
+      if (e instanceof SessionExpiredError) return;
       setError("Couldn't reach the API. Check the backend and try again.");
-    } finally {
       setLoading(false);
     }
   }, []);
@@ -86,14 +88,18 @@ export default function Home() {
       // Move on to the next day that needs a check-in.
       setSelected(nextCheckinDate({ ...entries, [date]: value }, todayKey));
       void load(todayKey, false);
-    } catch {
+    } catch (e: unknown) {
       setEntries((current) => {
         const reverted = { ...current };
         if (previous === undefined) delete reverted[date];
         else reverted[date] = previous;
         return reverted;
       });
-      setError(`Couldn't save ${formatDay(date, todayKey)}. Nothing was recorded.`);
+      setError(
+        e instanceof SessionExpiredError
+          ? `Your session expired, so ${formatDay(date, todayKey)} wasn't saved. Signing you in again…`
+          : `Couldn't save ${formatDay(date, todayKey)}. Nothing was recorded.`,
+      );
     } finally {
       setBusy(false);
     }

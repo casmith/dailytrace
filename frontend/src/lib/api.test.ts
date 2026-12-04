@@ -1,4 +1,4 @@
-import { fetchSeries, mapSeries } from "./api";
+import { SessionExpiredError, fetchSeries, mapSeries, navigation, recordDailyTotal } from "./api";
 
 describe("mapSeries", () => {
   it("maps rows to entries, newest first", () => {
@@ -46,5 +46,58 @@ describe("fetchSeries", () => {
 
     expect(fetchMock.mock.calls[0][0]).toMatch(/\/metrics\/tasks\.completed\/series\?from=2025-09-01$/);
     expect(fetchMock.mock.calls[1][0]).toMatch(/\/metrics\/alcoholic_drinks\/series$/);
+  });
+});
+
+describe("session expiry", () => {
+  const realFetch = global.fetch;
+  const realReload = navigation.reload;
+  let reload: jest.Mock;
+
+  beforeEach(() => {
+    sessionStorage.clear();
+    reload = jest.fn();
+    navigation.reload = reload;
+  });
+  afterEach(() => {
+    global.fetch = realFetch;
+    navigation.reload = realReload;
+  });
+
+  const respond = (res: Partial<Response>) => {
+    const fetchMock = jest.fn().mockResolvedValue(res);
+    global.fetch = fetchMock as unknown as typeof fetch;
+    return fetchMock;
+  };
+
+  it("doesn't follow redirects, so a login redirect is visible", async () => {
+    const fetchMock = respond({ ok: true, type: "basic", status: 200, json: async () => [] });
+    await fetchSeries();
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ redirect: "manual" });
+  });
+
+  it("reloads into login when the outpost redirects", async () => {
+    respond({ ok: false, type: "opaqueredirect", status: 0 });
+    await expect(fetchSeries()).rejects.toBeInstanceOf(SessionExpiredError);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("treats 401 the same way, for writes too", async () => {
+    respond({ ok: false, type: "basic", status: 401 });
+    await expect(recordDailyTotal("2025-09-01", 2)).rejects.toBeInstanceOf(SessionExpiredError);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("doesn't reload again straight after a reload", async () => {
+    respond({ ok: false, type: "opaqueredirect", status: 0 });
+    await expect(fetchSeries()).rejects.toBeInstanceOf(SessionExpiredError);
+    await expect(fetchSeries()).rejects.toBeInstanceOf(SessionExpiredError);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves ordinary errors alone", async () => {
+    respond({ ok: false, type: "basic", status: 500 });
+    await expect(fetchSeries()).rejects.toThrow("Series request failed (500)");
+    expect(reload).not.toHaveBeenCalled();
   });
 });

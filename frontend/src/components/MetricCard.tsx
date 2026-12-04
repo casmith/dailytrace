@@ -6,7 +6,7 @@ import ButtonBase from "@mui/material/ButtonBase";
 import Skeleton from "@mui/material/Skeleton";
 import { Section } from "@/components/Section";
 import { MetricChart } from "@/components/MetricChart";
-import { fetchSeries } from "@/lib/api";
+import { SessionExpiredError, fetchSeries } from "@/lib/api";
 import { DateKey, formatDay } from "@/lib/date";
 import {
   MetricDefinition,
@@ -39,7 +39,9 @@ function useSeries(key: string): [Load, () => void] {
     const controller = new AbortController();
     fetchSeries(key, { signal: controller.signal })
       .then((entries) => setLoad({ status: "ready", map: toEntryMap(entries) }))
-      .catch(() => {
+      .catch((e: unknown) => {
+        // A lapsed session reloads the page into login; stay on the skeleton.
+        if (e instanceof SessionExpiredError) return;
         if (!controller.signal.aborted) setLoad({ status: "error" });
       });
     return () => controller.abort();
