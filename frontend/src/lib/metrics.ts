@@ -83,6 +83,13 @@ export const METRICS: MetricDefinition[] = [
     unit: "task",
   },
   {
+    // Open tasks deleted, i.e. pruned backlog (deleting a done task doesn't count).
+    key: "tasks.deleted",
+    label: "Tasks pruned",
+    kind: "count",
+    unit: "task",
+  },
+  {
     key: "tasks.open",
     label: "Open tasks",
     kind: "snapshot",
