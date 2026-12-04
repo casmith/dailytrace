@@ -268,19 +268,42 @@ export class EventsService {
     const from = new Date(Math.min(...times)).toISOString();
     const to = new Date(Math.max(...times)).toISOString();
     try {
-      // daily first: the monthly/quarterly/yearly rollups are built on ca_daily.
-      // The window is padded by one bucket on each side. An exactly aligned
-      // single-bucket window is refused for the time-zoned 3-month buckets
-      // on TimescaleDB 2.32 ("refresh window must cover at least one bucket
-      // ... or use at least two buckets"), and refreshing one extra bucket
-      // per side is cheap and harmless.
+      // Daily first: the monthly, quarterly and yearly rollups are built on
+      // ca_daily.
+      //
+      // The window is padded by one bucket on each side. TimescaleDB 2.32
+      // refuses an exactly aligned single-bucket window for the time-zoned
+      // 3-month buckets ("refresh window must cover at least one bucket ...
+      // or use at least two buckets").
+      //
+      // The end is clamped to the bucket holding now() - 1 day, the same bound
+      // as the policies' end_offset. Refreshing a bucket that is still open
+      // moves the watermark past now(). ca_daily's real-time aggregation only
+      // covers time after the watermark, so everything written later that
+      // day stays invisible until the policy reaches it a day later.
+      //
+      // Buckets that aren't closed yet need no refresh here: real-time
+      // aggregation and the policies cover them. A view is skipped unless its
+      // window spans at least two buckets, which also keeps the quarterly
+      // view valid.
       for (const [view, width] of ROLLUPS) {
+        const w = await this.pool.query<{ start: string; end: string }>(
+          `/* rollup window */
+           SELECT start, "end" FROM (
+             SELECT
+               time_bucket($1::interval, $2::timestamptz, 'America/Chicago') - $1::interval AS start,
+               LEAST(
+                 time_bucket($1::interval, $3::timestamptz, 'America/Chicago') + 2 * $1::interval,
+                 time_bucket($1::interval, now() - interval '1 day', 'America/Chicago')
+               ) AS "end"
+           ) w
+           WHERE "end" >= start + 2 * $1::interval`,
+          [width, from, to],
+        );
+        if (w.rows.length === 0) continue;
         await this.pool.query(
-          `CALL refresh_continuous_aggregate(
-             $1::regclass,
-             time_bucket($2::interval, $3::timestamptz, 'America/Chicago') - $2::interval,
-             time_bucket($2::interval, $4::timestamptz, 'America/Chicago') + 2 * $2::interval)`,
-          [view, width, from, to],
+          `CALL refresh_continuous_aggregate($1::regclass, $2::timestamptz, $3::timestamptz)`,
+          [view, w.rows[0].start, w.rows[0].end],
         );
       }
       return true;
