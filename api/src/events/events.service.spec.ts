@@ -19,6 +19,7 @@ class FakePool {
   commands = new Map<string, string>();
   statements: string[] = [];
   refreshes: unknown[][] = [];
+  windowOpen = false;
   failInsertOnce: { code: string } | null = null;
   private snapshot: { events: Row[]; commands: Map<string, string> } | null =
     null;
@@ -107,6 +108,13 @@ class FakePool {
       }
       this.commands.set(cmd, id);
       return ok();
+    }
+    if (s.startsWith('/* rollup window */')) {
+      // Echo the input range back as the window; tests can close it via
+      // windowOpen to simulate events that only touch still-open buckets.
+      if (this.windowOpen) return Promise.resolve({ rows: [], rowCount: 0 });
+      const [, from, to] = params as string[];
+      return Promise.resolve({ rows: [{ start: from, end: to }], rowCount: 1 });
     }
     if (s.startsWith('CALL refresh_continuous_aggregate')) {
       this.refreshes.push(params);
@@ -255,10 +263,17 @@ describe('EventsService', () => {
         'ca_quarterly',
         'ca_yearly',
       ]);
-      expect(pool.refreshes[0].slice(2)).toEqual([
+      expect(pool.refreshes[0].slice(1)).toEqual([
         '2025-06-01T15:00:00.000Z',
         '2026-12-01T15:00:00.000Z',
       ]);
+    });
+
+    it('skips the refresh when only still-open buckets are touched', async () => {
+      pool.windowOpen = true;
+      const r = await svc.insertBatch([completed({ idempotencyKey: KEY_A })]);
+      expect(r).toMatchObject({ inserted: 1, rollupsRefreshed: true });
+      expect(pool.refreshes).toHaveLength(0);
     });
 
     it('reports items already present and is safe to re-run', async () => {
